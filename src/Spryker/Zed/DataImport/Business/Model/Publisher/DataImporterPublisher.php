@@ -8,6 +8,8 @@
 namespace Spryker\Zed\DataImport\Business\Model\Publisher;
 
 use Generated\Shared\Transfer\EventEntityTransfer;
+use Propel\Runtime\Connection\ConnectionInterface;
+use Propel\Runtime\Propel;
 use Spryker\Shared\Config\Config;
 use Spryker\Shared\DataImport\DataImportConstants;
 use Spryker\Shared\Kernel\Transfer\TransferInterface;
@@ -40,6 +42,8 @@ class DataImporterPublisher implements DataImporterPublisherInterface
      */
     protected static $triggeredEventIds = [];
 
+    protected static ?ConnectionInterface $propelConnection = null;
+
     /**
      * @param string $eventName
      * @param int $entityId
@@ -55,11 +59,34 @@ class DataImporterPublisher implements DataImporterPublisherInterface
 
         static::$importedEntityEvents[$eventName][$entityId] = $eventEntityTransfer ?? true;
 
-        $chunkSize = static::getChunkSize();
+        static::triggerEventsWhenChunkIsFull();
+    }
 
-        if (count(static::$importedEntityEvents, COUNT_RECURSIVE) >= $chunkSize) {
-            static::triggerEvents();
+    /**
+     * Events wait while a transaction is open.
+     * If a queue worker reads the rows before the commit, it finds no rows.
+     * Then it acknowledges the message, and the entity is not published.
+     */
+    public static function triggerEventsWhenChunkIsFull(): void
+    {
+        if (count(static::$importedEntityEvents, COUNT_RECURSIVE) < static::getChunkSize()) {
+            return;
         }
+
+        static::triggerCommittedEvents();
+    }
+
+    /**
+     * Triggers all collected events, also when the chunk is not full.
+     * Does nothing while a transaction is open.
+     */
+    public static function triggerCommittedEvents(): void
+    {
+        if (static::isInTransaction()) {
+            return;
+        }
+
+        static::triggerEvents();
     }
 
     /**
@@ -155,6 +182,11 @@ class DataImporterPublisher implements DataImporterPublisherInterface
             $locator = $locatorClassName::getInstance();
             static::$eventFacade = $locator->event()->facade();
         }
+    }
+
+    protected static function isInTransaction(): bool
+    {
+        return (static::$propelConnection ?? Propel::getConnection())->inTransaction();
     }
 
     /**

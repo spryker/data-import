@@ -46,6 +46,7 @@ class DataImporterDataSetWriterAware extends DataImporter implements DataImporte
 
         $start = microtime(true);
         $dataImporterReportTransfer = $this->importByDataImporterConfiguration($dataImporterConfigurationTransfer);
+        $this->endDataSetStepBrokerTransactions();
         $this->flushDataSetWriter();
         $dataImporterReportTransfer->setImportTime(microtime(true) - $start);
 

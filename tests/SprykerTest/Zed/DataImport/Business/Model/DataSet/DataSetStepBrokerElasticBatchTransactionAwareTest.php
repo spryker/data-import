@@ -17,7 +17,11 @@ use Spryker\Zed\DataImport\Business\Model\DataImportStep\DataImportStepInterface
 use Spryker\Zed\DataImport\Business\Model\DataSet\DataSetStepBrokerElasticBatchTransactionAware;
 use Spryker\Zed\DataImport\Business\Model\ElasticBatch\ElasticBatchInterface;
 use Spryker\Zed\DataImport\DataImportDependencyProvider;
+use Spryker\Zed\DataImport\Dependency\Propel\DataImportToPropelConnectionBridge;
 use Spryker\Zed\DataImport\Dependency\Propel\DataImportToPropelConnectionInterface;
+use SprykerTest\Zed\DataImport\Helper\DataImporterHelper;
+use SprykerTest\Zed\DataImport\Helper\EventFacadeTriggerRecorder;
+use SprykerTest\Zed\DataImport\Helper\PropelConnectionStub;
 
 /**
  * Auto-generated group annotations
@@ -93,6 +97,42 @@ class DataSetStepBrokerElasticBatchTransactionAwareTest extends Unit
 
         //Act
         $elasticBatchDataSetStepBrokerTransactionAware->execute($dataSet);
+    }
+
+    public function testEventsAreTriggeredAfterBatchCommitAndAfterEndOpenTransaction(): void
+    {
+        // Arrange
+        $propelConnectionStub = new PropelConnectionStub();
+        $eventFacadeTriggerRecorder = $this->tester->arrangeDataImporterPublisher(
+            $propelConnectionStub,
+            DataImporterHelper::TRIGGER_CHUNK_SIZE_FULL_AFTER_FIRST_EVENT,
+        );
+        $elasticBatchMock = $this->createMock(ElasticBatchInterface::class);
+        $elasticBatchMock->method('isFull')->willReturnOnConsecutiveCalls(false, true, false);
+        $this->tester->mockFactoryMethod('createMemoryAllocatedElasticBatch', $elasticBatchMock);
+        $this->tester->mockFactoryMethod('getPropelConnection', new DataImportToPropelConnectionBridge($propelConnectionStub));
+
+        $elasticBatchDataSetStepBrokerTransactionAware = $this->createElasticBatchStepBroker();
+        $elasticBatchDataSetStepBrokerTransactionAware->addStep(
+            $this->tester->createAddEventDataImportStep(),
+        );
+
+        // Act
+        $elasticBatchDataSetStepBrokerTransactionAware->execute($this->tester->createDataSetWithEntityId(1));
+        $triggersBeforeCommit = $eventFacadeTriggerRecorder->getTriggers();
+        $elasticBatchDataSetStepBrokerTransactionAware->execute($this->tester->createDataSetWithEntityId(2));
+        $elasticBatchDataSetStepBrokerTransactionAware->execute($this->tester->createDataSetWithEntityId(3));
+        $elasticBatchDataSetStepBrokerTransactionAware->endOpenTransaction();
+
+        // Assert
+        $this->assertSame([], $triggersBeforeCommit);
+        $triggers = $eventFacadeTriggerRecorder->getTriggers();
+        $this->assertCount(2, $triggers);
+        $this->assertSame([1, 2], $triggers[0][EventFacadeTriggerRecorder::KEY_ENTITY_IDS]);
+        $this->assertSame(1, $triggers[0][EventFacadeTriggerRecorder::KEY_COMMIT_COUNT]);
+        $this->assertSame([3], $triggers[1][EventFacadeTriggerRecorder::KEY_ENTITY_IDS]);
+        $this->assertSame(2, $triggers[1][EventFacadeTriggerRecorder::KEY_COMMIT_COUNT]);
+        $this->assertFalse($propelConnectionStub->inTransaction());
     }
 
     /**

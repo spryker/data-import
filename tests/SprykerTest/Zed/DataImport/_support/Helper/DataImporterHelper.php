@@ -13,6 +13,7 @@ use Codeception\Stub\Expected;
 use Codeception\TestInterface;
 use Faker\Factory;
 use Generated\Shared\Transfer\DataImporterReportTransfer;
+use Spryker\Shared\DataImport\DataImportConstants;
 use Spryker\Zed\DataImport\Business\Exception\DataImportException;
 use Spryker\Zed\DataImport\Business\Model\DataImporter;
 use Spryker\Zed\DataImport\Business\Model\DataImporterAfterImportInterface;
@@ -21,14 +22,26 @@ use Spryker\Zed\DataImport\Business\Model\DataImporterInterface;
 use Spryker\Zed\DataImport\Business\Model\DataImportStep\DataImportStepInterface;
 use Spryker\Zed\DataImport\Business\Model\DataReader\DataReaderInterface;
 use Spryker\Zed\DataImport\Business\Model\DataSet\DataSet;
+use Spryker\Zed\DataImport\Business\Model\DataSet\DataSetInterface;
 use Spryker\Zed\DataImport\Business\Model\DataSet\DataSetStepBrokerInterface;
 use Spryker\Zed\DataImport\Business\Model\Publisher\DataImporterPublisher;
 use Spryker\Zed\DataImport\Dependency\Plugin\DataImportPluginInterface;
+use Spryker\Zed\Event\Business\EventFacadeInterface;
+use SprykerTest\Shared\Testify\Helper\ConfigHelperTrait;
 use SprykerTest\Shared\Testify\Helper\StaticVariablesHelper;
+use SprykerTest\Zed\DataImport\DataImportBusinessTester;
 
 class DataImporterHelper extends Module
 {
+    use ConfigHelperTrait;
     use StaticVariablesHelper;
+
+    public const string DATA_SET_KEY_ID_ENTITY = 'idEntity';
+
+    /**
+     * One event name and one entity ID count as two entries, so the first collected event fills the chunk.
+     */
+    public const int TRIGGER_CHUNK_SIZE_FULL_AFTER_FIRST_EVENT = 2;
 
     public function _after(TestInterface $test): void
     {
@@ -190,5 +203,65 @@ class DataImporterHelper extends Module
     public function setDataImporterPublisherProperty(string $propertyName, mixed $value = null): void
     {
         $this->cleanupStaticCache(DataImporterPublisher::class, $propertyName, $value);
+    }
+
+    /**
+     * Routes the publisher to the given connection and a recording event facade, with no collected events.
+     * The static state is restored after the test.
+     */
+    public function arrangeDataImporterPublisher(
+        PropelConnectionStub $propelConnectionStub,
+        int $triggerChunkSize
+    ): EventFacadeTriggerRecorder {
+        $eventFacadeTriggerRecorder = new EventFacadeTriggerRecorder($propelConnectionStub);
+
+        /** @var \Spryker\Zed\Event\Business\EventFacadeInterface $eventFacade */
+        $eventFacade = Stub::makeEmpty(EventFacadeInterface::class, [
+            'triggerBulk' => function (string $eventName, array $eventEntityTransfers) use ($eventFacadeTriggerRecorder): void {
+                $eventFacadeTriggerRecorder->record($eventName, $eventEntityTransfers);
+            },
+        ]);
+
+        $this->setConfig(DataImportConstants::PUBLISHER_TRIGGER_CHUNK_SIZE, $triggerChunkSize);
+        $this->setDataImporterPublisherProperty('eventFacade', $eventFacade);
+        $this->setDataImporterPublisherProperty('propelConnection', $propelConnectionStub);
+        $this->setDataImporterPublisherProperty('importedEntityEvents', []);
+        $this->setDataImporterPublisherProperty('triggeredEventIds', []);
+
+        return $eventFacadeTriggerRecorder;
+    }
+
+    public function createAddEventDataImportStep(): DataImportStepInterface
+    {
+        return new class implements DataImportStepInterface {
+            public function execute(DataSetInterface $dataSet): void
+            {
+                DataImporterPublisher::addEvent(
+                    DataImportBusinessTester::TEST_EVENT_NAME,
+                    $dataSet[DataImporterHelper::DATA_SET_KEY_ID_ENTITY],
+                );
+            }
+        };
+    }
+
+    public function createFailingForEntityIdDataImportStep(int $idEntityToFail): DataImportStepInterface
+    {
+        return new class ($idEntityToFail) implements DataImportStepInterface {
+            public function __construct(protected int $idEntityToFail)
+            {
+            }
+
+            public function execute(DataSetInterface $dataSet): void
+            {
+                if ($dataSet[DataImporterHelper::DATA_SET_KEY_ID_ENTITY] === $this->idEntityToFail) {
+                    throw new DataImportException(sprintf('Data set with entity ID %d failed.', $this->idEntityToFail));
+                }
+            }
+        };
+    }
+
+    public function createDataSetWithEntityId(int $idEntity): DataSetInterface
+    {
+        return new DataSet([static::DATA_SET_KEY_ID_ENTITY => $idEntity]);
     }
 }

@@ -10,10 +10,11 @@ namespace Spryker\Zed\DataImport\Business\Model\DataSet;
 use Propel\Runtime\Propel;
 use Spryker\Zed\DataImport\Business\Exception\DataSetBrokerTransactionFailedException;
 use Spryker\Zed\DataImport\Business\Exception\TransactionException;
+use Spryker\Zed\DataImport\Business\Model\Publisher\DataImporterPublisher;
 use Spryker\Zed\DataImport\Dependency\Propel\DataImportToPropelConnectionInterface;
 use Throwable;
 
-class DataSetStepBrokerTransactionAware extends DataSetStepBroker
+class DataSetStepBrokerTransactionAware extends DataSetStepBroker implements DataSetStepBrokerTransactionAwareInterface
 {
     protected const int MEMORY_CLEAR_THRESHOLD = 1000;
 
@@ -102,11 +103,28 @@ class DataSetStepBrokerTransactionAware extends DataSetStepBroker
             $this->propelConnection->endTransaction();
             $this->count = 0;
             $this->clearMemory();
+            $this->triggerCommittedEvents();
         }
 
         if ($this->count % static::MEMORY_CLEAR_THRESHOLD === 0) {
             $this->clearMemory();
         }
+    }
+
+    public function endOpenTransaction(): void
+    {
+        if ($this->count === 0 || !$this->propelConnection->inTransaction()) {
+            return;
+        }
+
+        $this->propelConnection->endTransaction();
+        $this->count = 0;
+        $this->triggerCommittedEvents();
+    }
+
+    protected function triggerCommittedEvents(): void
+    {
+        DataImporterPublisher::triggerEventsWhenChunkIsFull();
     }
 
     protected function clearMemory(): void

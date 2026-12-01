@@ -10,10 +10,11 @@ namespace Spryker\Zed\DataImport\Business\Model\DataSet;
 use Spryker\Zed\DataImport\Business\Exception\DataSetBrokerTransactionFailedException;
 use Spryker\Zed\DataImport\Business\Exception\TransactionException;
 use Spryker\Zed\DataImport\Business\Model\ElasticBatch\ElasticBatchInterface;
+use Spryker\Zed\DataImport\Business\Model\Publisher\DataImporterPublisher;
 use Spryker\Zed\DataImport\Dependency\Propel\DataImportToPropelConnectionInterface;
 use Throwable;
 
-class DataSetStepBrokerElasticBatchTransactionAware extends DataSetStepBroker
+class DataSetStepBrokerElasticBatchTransactionAware extends DataSetStepBroker implements DataSetStepBrokerTransactionAwareInterface
 {
     /**
      * @var \Spryker\Zed\DataImport\Dependency\Propel\DataImportToPropelConnectionInterface
@@ -91,7 +92,23 @@ class DataSetStepBrokerElasticBatchTransactionAware extends DataSetStepBroker
 
         if ($this->memoryAllocatedElasticBatch->isFull()) {
             $this->endTransaction();
+            $this->triggerCommittedEvents();
         }
+    }
+
+    public function endOpenTransaction(): void
+    {
+        if ($this->count === 0 || !$this->propelConnection->inTransaction()) {
+            return;
+        }
+
+        $this->endTransaction();
+        $this->triggerCommittedEvents();
+    }
+
+    protected function triggerCommittedEvents(): void
+    {
+        DataImporterPublisher::triggerEventsWhenChunkIsFull();
     }
 
     protected function endTransaction(): void

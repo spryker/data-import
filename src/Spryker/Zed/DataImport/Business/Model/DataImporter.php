@@ -25,8 +25,11 @@ use Spryker\Zed\DataImport\Business\Model\DataReader\DataReaderInterface;
 use Spryker\Zed\DataImport\Business\Model\DataSet\DataSetInterface;
 use Spryker\Zed\DataImport\Business\Model\DataSet\DataSetStepBrokerAwareInterface;
 use Spryker\Zed\DataImport\Business\Model\DataSet\DataSetStepBrokerInterface;
+use Spryker\Zed\DataImport\Business\Model\DataSet\DataSetStepBrokerTransactionAwareInterface;
+use Spryker\Zed\DataImport\Business\Model\Publisher\DataImporterPublisher;
 use Spryker\Zed\DataImport\DataImportConfig;
 use Spryker\Zed\DataImport\Dependency\Facade\DataImportToGracefulRunnerInterface;
+use Throwable;
 
 class DataImporter implements
     DataImporterBeforeImportAwareInterface,
@@ -166,6 +169,7 @@ class DataImporter implements
         $start = microtime(true);
 
         $dataImporterReportTransfer = $this->importByDataImporterConfiguration($dataImporterConfigurationTransfer);
+        $this->endDataSetStepBrokerTransactions();
         $dataImporterReportTransfer->setImportTime(microtime(true) - $start);
 
         $this->afterImport();
@@ -184,9 +188,26 @@ class DataImporter implements
 
         $dataImportGenerator = $this->createDataImportGenerator($dataReader, $dataImporterReportTransfer, $dataImporterConfigurationTransfer);
 
-        $this->gracefulRunnerFacade->run($dataImportGenerator, DataImporterGeneratorException::class);
+        try {
+            $this->gracefulRunnerFacade->run($dataImportGenerator, DataImporterGeneratorException::class);
+        } catch (Throwable $throwable) {
+            $this->endDataSetStepBrokerTransactionsOnFailure();
+
+            throw $throwable;
+        }
 
         return $dataImportGenerator->getReturn();
+    }
+
+    /**
+     * When the import fails, the broker destructor commits the open bulk.
+     * Commit it here instead, and send its events.
+     * If not, the committed rows are not published.
+     */
+    protected function endDataSetStepBrokerTransactionsOnFailure(): void
+    {
+        $this->endDataSetStepBrokerTransactions();
+        DataImporterPublisher::triggerCommittedEvents();
     }
 
     /**
@@ -265,6 +286,23 @@ class DataImporter implements
         }
 
         return $dataImporterReportTransfer;
+    }
+
+    /**
+     * Commits the last bulk that is not full.
+     * Do this before the after-import hooks and the final publish send events.
+     */
+    protected function endDataSetStepBrokerTransactions(): void
+    {
+        $transactionAwareDataSetStepBrokers = array_filter(
+            $this->dataSetStepBroker,
+            static fn (DataSetStepBrokerInterface $dataSetStepBroker): bool => $dataSetStepBroker instanceof DataSetStepBrokerTransactionAwareInterface,
+        );
+
+        array_walk(
+            $transactionAwareDataSetStepBrokers,
+            static fn (DataSetStepBrokerTransactionAwareInterface $dataSetStepBroker) => $dataSetStepBroker->endOpenTransaction(),
+        );
     }
 
     protected function processDataSet(DataSetInterface $dataSet, DataImporterReportTransfer $dataImporterReportTransfer): void

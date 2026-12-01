@@ -11,8 +11,13 @@ use Codeception\Test\Unit;
 use Spryker\Zed\DataImport\Business\Exception\DataSetBrokerTransactionFailedException;
 use Spryker\Zed\DataImport\Business\Exception\TransactionException;
 use Spryker\Zed\DataImport\Business\Model\DataImportStep\DataImportStepInterface;
+use Spryker\Zed\DataImport\Business\Model\DataSet\DataSetStepBrokerTransactionAware;
 use Spryker\Zed\DataImport\DataImportDependencyProvider;
+use Spryker\Zed\DataImport\Dependency\Propel\DataImportToPropelConnectionBridge;
 use Spryker\Zed\DataImport\Dependency\Propel\DataImportToPropelConnectionInterface;
+use SprykerTest\Zed\DataImport\Helper\DataImporterHelper;
+use SprykerTest\Zed\DataImport\Helper\EventFacadeTriggerRecorder;
+use SprykerTest\Zed\DataImport\Helper\PropelConnectionStub;
 
 /**
  * Auto-generated group annotations
@@ -134,6 +139,114 @@ class DataSetStepBrokerTransactionAwareTest extends Unit
 
         //Act
         $dataSetStepBrokerTransactionAware->execute($this->tester->getFactory()->createDataSet());
+    }
+
+    public function testEventsOfBulkAreTriggeredRightAfterBulkCommitAndNotBefore(): void
+    {
+        // Arrange
+        $propelConnectionStub = new PropelConnectionStub();
+        $eventFacadeTriggerRecorder = $this->tester->arrangeDataImporterPublisher(
+            $propelConnectionStub,
+            DataImporterHelper::TRIGGER_CHUNK_SIZE_FULL_AFTER_FIRST_EVENT,
+        );
+        $dataSetStepBroker = $this->createPublishingDataSetStepBroker($propelConnectionStub, 2);
+
+        // Act
+        $dataSetStepBroker->execute($this->tester->createDataSetWithEntityId(1));
+        $triggersBeforeCommit = $eventFacadeTriggerRecorder->getTriggers();
+        $dataSetStepBroker->execute($this->tester->createDataSetWithEntityId(2));
+
+        // Assert
+        $this->assertSame([], $triggersBeforeCommit);
+        $triggers = $eventFacadeTriggerRecorder->getTriggers();
+        $this->assertCount(1, $triggers);
+        $this->assertSame([1, 2], $triggers[0][EventFacadeTriggerRecorder::KEY_ENTITY_IDS]);
+        $this->assertFalse($triggers[0][EventFacadeTriggerRecorder::KEY_IS_IN_TRANSACTION]);
+        $this->assertSame(1, $triggers[0][EventFacadeTriggerRecorder::KEY_COMMIT_COUNT]);
+    }
+
+    public function testEventsAreTriggeredAfterEveryBulkCommit(): void
+    {
+        // Arrange
+        $propelConnectionStub = new PropelConnectionStub();
+        $eventFacadeTriggerRecorder = $this->tester->arrangeDataImporterPublisher(
+            $propelConnectionStub,
+            DataImporterHelper::TRIGGER_CHUNK_SIZE_FULL_AFTER_FIRST_EVENT,
+        );
+        $dataSetStepBroker = $this->createPublishingDataSetStepBroker($propelConnectionStub, 2);
+
+        // Act
+        foreach ([1, 2, 3, 4] as $idEntity) {
+            $dataSetStepBroker->execute($this->tester->createDataSetWithEntityId($idEntity));
+        }
+
+        // Assert
+        $triggers = $eventFacadeTriggerRecorder->getTriggers();
+        $this->assertCount(2, $triggers);
+        $this->assertSame([1, 2], $triggers[0][EventFacadeTriggerRecorder::KEY_ENTITY_IDS]);
+        $this->assertSame(1, $triggers[0][EventFacadeTriggerRecorder::KEY_COMMIT_COUNT]);
+        $this->assertSame([3, 4], $triggers[1][EventFacadeTriggerRecorder::KEY_ENTITY_IDS]);
+        $this->assertSame(2, $triggers[1][EventFacadeTriggerRecorder::KEY_COMMIT_COUNT]);
+    }
+
+    public function testEndOpenTransactionCommitsLastPartialBulkAndTriggersItsEvents(): void
+    {
+        // Arrange
+        $propelConnectionStub = new PropelConnectionStub();
+        $eventFacadeTriggerRecorder = $this->tester->arrangeDataImporterPublisher(
+            $propelConnectionStub,
+            DataImporterHelper::TRIGGER_CHUNK_SIZE_FULL_AFTER_FIRST_EVENT,
+        );
+        $dataSetStepBroker = $this->createPublishingDataSetStepBroker($propelConnectionStub, 5);
+        foreach ([1, 2, 3] as $idEntity) {
+            $dataSetStepBroker->execute($this->tester->createDataSetWithEntityId($idEntity));
+        }
+        $triggersBeforeCommit = $eventFacadeTriggerRecorder->getTriggers();
+
+        // Act
+        $dataSetStepBroker->endOpenTransaction();
+
+        // Assert
+        $this->assertSame([], $triggersBeforeCommit);
+        $this->assertFalse($propelConnectionStub->inTransaction());
+        $this->assertSame(1, $propelConnectionStub->getCommitCount());
+        $this->assertSame([1, 2, 3], $eventFacadeTriggerRecorder->getTriggeredEntityIds());
+        $this->assertFalse($eventFacadeTriggerRecorder->getTriggers()[0][EventFacadeTriggerRecorder::KEY_IS_IN_TRANSACTION]);
+    }
+
+    public function testEndOpenTransactionDoesNothingWhenNoDataSetWaitsForCommit(): void
+    {
+        // Arrange
+        $propelConnectionStub = new PropelConnectionStub();
+        $this->tester->arrangeDataImporterPublisher(
+            $propelConnectionStub,
+            DataImporterHelper::TRIGGER_CHUNK_SIZE_FULL_AFTER_FIRST_EVENT,
+        );
+        $dataSetStepBroker = $this->createPublishingDataSetStepBroker($propelConnectionStub, 2);
+        $dataSetStepBroker->execute($this->tester->createDataSetWithEntityId(1));
+        $dataSetStepBroker->execute($this->tester->createDataSetWithEntityId(2));
+
+        // Act
+        $dataSetStepBroker->endOpenTransaction();
+
+        // Assert
+        $this->assertFalse($propelConnectionStub->inTransaction());
+        $this->assertSame(1, $propelConnectionStub->getCommitCount());
+    }
+
+    protected function createPublishingDataSetStepBroker(
+        PropelConnectionStub $propelConnectionStub,
+        int $bulkSize
+    ): DataSetStepBrokerTransactionAware {
+        $this->tester->setDependency(DataImportDependencyProvider::PROPEL_CONNECTION, new DataImportToPropelConnectionBridge($propelConnectionStub));
+
+        /** @var \Spryker\Zed\DataImport\Business\DataImportBusinessFactory $dataImportBusinessFactory */
+        $dataImportBusinessFactory = $this->tester->getFactory();
+        /** @var \Spryker\Zed\DataImport\Business\Model\DataSet\DataSetStepBrokerTransactionAware $dataSetStepBroker */
+        $dataSetStepBroker = $dataImportBusinessFactory->createTransactionAwareDataSetStepBroker($bulkSize);
+        $dataSetStepBroker->addStep($this->tester->createAddEventDataImportStep());
+
+        return $dataSetStepBroker;
     }
 
     /**
