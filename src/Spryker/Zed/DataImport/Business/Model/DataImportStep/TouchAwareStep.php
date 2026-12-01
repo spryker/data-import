@@ -12,34 +12,14 @@ use Spryker\Zed\DataImport\Dependency\Facade\DataImportToTouchInterface;
 
 class TouchAwareStep implements DataImportStepAfterExecuteInterface
 {
-    /**
-     * @var \Spryker\Zed\DataImport\Dependency\Facade\DataImportToTouchInterface
-     */
-    protected $touchFacade;
+    protected array $touchables = [];
 
-    /**
-     * @var array
-     */
-    protected $touchables = [];
+    protected int $touchableCount = 0;
 
-    /**
-     * @var int
-     */
-    protected $touchableCount = 0;
-
-    /**
-     * @var int|null
-     */
-    protected $bulkSize;
-
-    /**
-     * @param \Spryker\Zed\DataImport\Dependency\Facade\DataImportToTouchInterface $touchFacade
-     * @param int|null $bulkSize
-     */
-    public function __construct(DataImportToTouchInterface $touchFacade, $bulkSize = null)
-    {
-        $this->touchFacade = $touchFacade;
-        $this->bulkSize = $bulkSize;
+    public function __construct(
+        protected DataImportToTouchInterface $touchFacade,
+        protected ?int $bulkSize = null,
+    ) {
     }
 
     /**
@@ -51,6 +31,10 @@ class TouchAwareStep implements DataImportStepAfterExecuteInterface
      */
     public function addMainTouchable($itemType, $itemId, $itemEvent = SpyTouchTableMap::COL_ITEM_EVENT_ACTIVE)
     {
+        if (!$this->touchFacade->isTouchEnabled()) {
+            return;
+        }
+
         $this->touchableCount++;
 
         $this->addTouchable($itemType, $itemId, $itemEvent);
@@ -65,6 +49,10 @@ class TouchAwareStep implements DataImportStepAfterExecuteInterface
      */
     public function addSubTouchable($itemType, $itemId, $itemEvent = SpyTouchTableMap::COL_ITEM_EVENT_ACTIVE)
     {
+        if (!$this->touchFacade->isTouchEnabled()) {
+            return;
+        }
+
         $this->addTouchable($itemType, $itemId, $itemEvent);
     }
 

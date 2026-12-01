@@ -28,20 +28,11 @@ use Spryker\Zed\DataImport\Dependency\Facade\DataImportToTouchInterface;
  */
 class TouchAwareStepTest extends Unit
 {
-    /**
-     * @var string
-     */
-    public const MAIN_TOUCHABLE_KEY = 'main touchable key';
+    public const string MAIN_TOUCHABLE_KEY = 'main touchable key';
 
-    /**
-     * @var string
-     */
-    public const SUB_TOUCHABLE_KEY_A = 'sub touchable key a';
+    public const string SUB_TOUCHABLE_KEY_A = 'sub touchable key a';
 
-    /**
-     * @var string
-     */
-    public const SUB_TOUCHABLE_KEY_B = 'sub touchable key b';
+    public const string SUB_TOUCHABLE_KEY_B = 'sub touchable key b';
 
     public function testAfterExecuteWillReturnIfNoTouchableApplied(): void
     {
@@ -120,18 +111,30 @@ class TouchAwareStepTest extends Unit
         $touchAwareStep->afterExecute();
     }
 
+    public function testAfterExecuteDoesNotTouchWhenTouchIsDisabled(): void
+    {
+        $touchAwareStep = new TouchAwareStep($this->getTouchFacadeMock(0, 'bulkTouchSetActive', false));
+        $touchAwareStep->addMainTouchable(static::MAIN_TOUCHABLE_KEY, 1);
+        $touchAwareStep->addSubTouchable(static::SUB_TOUCHABLE_KEY_A, 2);
+
+        $touchAwareStep->afterExecute();
+        $touchAwareStep->flush();
+    }
+
     /**
      * @param int $calledCount
      * @param string $method
+     * @param bool $isTouchEnabled
      *
      * @return \PHPUnit\Framework\MockObject\MockObject|\Spryker\Zed\DataImport\Dependency\Facade\DataImportToTouchInterface
      */
-    private function getTouchFacadeMock(int $calledCount = 1, string $method = 'bulkTouchSetActive'): DataImportToTouchInterface
+    private function getTouchFacadeMock(int $calledCount = 1, string $method = 'bulkTouchSetActive', bool $isTouchEnabled = true): DataImportToTouchInterface
     {
         $mockBuilder = $this->getMockBuilder(DataImportToTouchInterface::class)
-            ->onlyMethods(['bulkTouchSetActive', 'bulkTouchSetInactive', 'bulkTouchSetDeleted']);
+            ->onlyMethods(['bulkTouchSetActive', 'bulkTouchSetInactive', 'bulkTouchSetDeleted', 'isTouchEnabled']);
 
         $dataImportToTouchInterfaceMock = $mockBuilder->getMock();
+        $dataImportToTouchInterfaceMock->method('isTouchEnabled')->willReturn($isTouchEnabled);
         $dataImportToTouchInterfaceMock->expects($this->exactly($calledCount))->method($method);
 
         $dataImportToTouchBridge = new DataImportToTouchBridge($dataImportToTouchInterfaceMock);

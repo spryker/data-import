@@ -32,4 +32,6 @@ interface DataImportToTouchInterface
      * @return void
      */
     public function bulkTouchSetDeleted($itemType, array $itemIds);
+
+    public function isTouchEnabled(): bool;
 }

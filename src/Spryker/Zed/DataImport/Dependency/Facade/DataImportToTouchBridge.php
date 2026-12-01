@@ -54,4 +54,14 @@ class DataImportToTouchBridge implements DataImportToTouchInterface
     {
         $this->touchFacade->bulkTouchSetDeleted($itemType, $itemIds);
     }
+
+    public function isTouchEnabled(): bool
+    {
+        /** @phpstan-ignore function.alreadyNarrowedType */
+        if (!method_exists($this->touchFacade, 'isTouchEnabled')) {
+            return true;
+        }
+
+        return $this->touchFacade->isTouchEnabled();
+    }
 }
